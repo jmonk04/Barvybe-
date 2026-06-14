@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+<meta name="theme-color" content="#191a1d" />
+<title>Heatmap — where's the night?</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.7.3/maplibre-gl.js"></script>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.7.3/maplibre-gl.css" rel="stylesheet" />
+<style>
+  :root{
+    --bg:#191a1d;--water:#16323f;--park:#1b2e20;--road:#2b2d33;--road-lite:#222429;
+    --sheet:#26282c;--card:#2f3135;--line:#3a3d42;
+    --text:#e8eaed;--muted:#9aa0a6;--blue:#8ab4f8;--blue-tonal:#28344a;
+    --cold:#5f7290;--amber:#ffb238;--orange:#ff5e3a;--pink:#ff2d78;
+    --safe-top:env(safe-area-inset-top,0px);--safe-bot:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;margin:0;overscroll-behavior:none;}
+  body{background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
+    overflow:hidden;position:fixed;inset:0;user-select:none;-webkit-user-select:none;}
+
+  #map{position:absolute;inset:0;width:100%;height:100%;z-index:1;background:#191a1d;}
+  #heat{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;}
+  .maplibregl-ctrl-attrib{font-size:9px;}
+  #maperr{position:absolute;inset:0;z-index:1;display:none;place-items:center;text-align:center;
+    color:var(--muted);font-size:13px;padding:0 40px;}
+
+  /* ---- Google-style top: search pill + chips ---- */
+  #top{position:absolute;left:0;right:0;top:0;z-index:30;padding:calc(var(--safe-top) + 12px) 12px 0;}
+  .search{display:flex;align-items:center;gap:12px;background:var(--sheet);
+    border-radius:28px;padding:12px 14px;box-shadow:0 2px 10px rgba(0,0,0,.4);}
+  .search svg{flex:0 0 auto;}
+  .search .q{flex:1;font-size:15px;color:var(--text);}
+  .search .q .sub{color:var(--muted);}
+  .avatar{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#ff5e3a,#ff2d78);
+    flex:0 0 auto;display:grid;place-items:center;font-size:13px;font-weight:700;color:#fff;}
+  .chips{display:flex;gap:8px;margin-top:10px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none;}
+  .chips::-webkit-scrollbar{display:none;}
+  .chip{flex:0 0 auto;background:var(--sheet);border:1px solid var(--line);color:var(--text);
+    border-radius:18px;padding:8px 14px;font-size:13px;font-weight:500;cursor:pointer;
+    box-shadow:0 1px 5px rgba(0,0,0,.3);transition:background .18s,border-color .18s,color .18s;}
+  .chip.active{background:var(--blue-tonal);border-color:var(--blue);color:var(--blue);}
+
+  /* ---- markers ---- */
+  .mk{position:absolute;transform:translate(-50%,-50%);z-index:20;cursor:pointer;border:0;background:none;
+    padding:0;display:flex;flex-direction:column;align-items:center;gap:5px;width:130px;
+    transition:opacity .25s;}
+  .mk.dim{opacity:.28;}
+  .dot-wrap{position:relative;display:grid;place-items:center;}
+  .ring{position:absolute;border-radius:50%;border:1.5px solid currentColor;opacity:0;}
+  .dot{border-radius:50%;position:relative;z-index:2;border:2px solid rgba(255,255,255,.85);
+    transition:width .55s cubic-bezier(.2,.8,.2,1),height .55s cubic-bezier(.2,.8,.2,1),background .55s,box-shadow .55s;}
+  .mk.hot .ring{animation:ripple 2.4s ease-out infinite;}
+  .mk.hot .ring.r2{animation-delay:.8s;}
+  .lab{font-size:13px;font-weight:600;color:var(--text);text-shadow:0 1px 4px rgba(0,0,0,.9);white-space:nowrap;}
+  .sub{font-size:11px;font-weight:500;text-shadow:0 1px 4px rgba(0,0,0,.95);white-space:nowrap;margin-top:-2px;}
+
+  /* ---- toasts ---- */
+  #toast-rail{position:absolute;left:0;right:0;top:calc(var(--safe-top) + 118px);z-index:40;
+    display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;padding:0 16px;}
+  .toast{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:9px 16px;
+    font-size:13px;font-weight:500;display:flex;align-items:center;gap:8px;box-shadow:0 6px 24px rgba(0,0,0,.5);max-width:100%;
+    animation:toastIn .4s cubic-bezier(.2,.9,.2,1), toastOut .4s ease-in 3.4s forwards;}
+
+  /* ---- bottom sheet (Material) ---- */
+  #scrim{position:absolute;inset:0;z-index:50;background:rgba(0,0,0,.4);opacity:0;pointer-events:none;transition:opacity .3s;}
+  #scrim.show{opacity:1;pointer-events:auto;}
+  #sheet{position:absolute;left:0;right:0;bottom:0;z-index:60;background:var(--sheet);
+    border-radius:20px 20px 0 0;padding:12px 20px calc(var(--safe-bot) + 20px);
+    transform:translateY(110%);transition:transform .4s cubic-bezier(.16,1,.3,1);
+    box-shadow:0 -10px 40px rgba(0,0,0,.5);}
+  #sheet.show{transform:translateY(0);}
+  .grab{width:34px;height:4px;border-radius:99px;background:var(--line);margin:0 auto 14px;}
+  .s-dist{font-size:13px;color:var(--muted);font-weight:500;}
+  .s-name{font-size:22px;font-weight:600;margin:2px 0 14px;}
+  .verdict{display:flex;align-items:center;gap:14px;padding:15px 16px;border-radius:16px;background:var(--card);}
+  .verdict .face{font-size:34px;line-height:1;}
+  .verdict .v-head{font-size:17px;font-weight:600;}
+  .verdict .v-read{font-size:13px;color:var(--muted);margin-top:2px;}
+  .verdict .v-read b{color:var(--text);font-weight:600;}
+  .conf-pill{display:inline-block;font-size:11px;padding:2px 9px;border-radius:99px;
+    background:var(--blue-tonal);color:var(--blue);margin-top:7px;font-weight:500;}
+
+  #corro{margin-top:18px;}
+  #corro.hidden{display:none;}
+  .corro-q{font-size:14px;color:var(--muted);text-align:center;margin-bottom:11px;font-weight:500;}
+  .corro-row{display:grid;grid-template-columns:1.5fr 1fr;gap:10px;}
+  .cbtn{border:0;border-radius:22px;padding:14px;font-size:15px;font-weight:600;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;gap:8px;transition:transform .12s,filter .2s;}
+  .cbtn:active{transform:scale(.95);}
+  .cbtn.yes{background:var(--blue);color:#1a1a1a;}
+  .cbtn.no{background:transparent;color:var(--blue);border:1px solid var(--line);}
+
+  #report-wrap.hidden{display:none;}
+  .ask{font-size:14px;color:var(--muted);text-align:center;margin:18px 0 12px;font-weight:500;}
+  .report{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;}
+  .rbtn{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:14px;
+    padding:14px 6px 11px;display:flex;flex-direction:column;align-items:center;gap:7px;
+    font-size:12px;font-weight:600;cursor:pointer;transition:transform .12s,border-color .2s,background .2s;}
+  .rbtn .em{font-size:25px;line-height:1;}
+  .rbtn:active{transform:scale(.93);}
+  .rbtn.dead:active{border-color:var(--cold);}
+  .rbtn.mid:active{border-color:var(--amber);}
+  .rbtn.hot:active{border-color:var(--pink);}
+
+  #after{margin-top:14px;display:none;}
+  #after.show{display:block;animation:rise .4s cubic-bezier(.2,.9,.2,1);}
+  .summon{border-radius:16px;padding:14px 16px;display:flex;align-items:center;gap:12px;background:var(--card);}
+  .summon .s-em{font-size:24px;}
+  .summon .s-txt{flex:1;font-size:14px;font-weight:600;line-height:1.25;}
+  .summon .s-txt small{display:block;color:var(--muted);font-weight:400;font-size:11.5px;margin-top:2px;}
+  .send{border:0;border-radius:20px;padding:10px 16px;font-size:13px;font-weight:600;cursor:pointer;
+    background:var(--blue);color:#1a1a1a;white-space:nowrap;}
+  .send:active{transform:scale(.95);}
+  .cred{text-align:center;font-size:12px;color:var(--muted);margin-top:12px;}
+  .cred b{color:var(--text);font-weight:600;}
+
+  @keyframes ripple{0%{width:18px;height:18px;opacity:.6;}100%{width:84px;height:84px;opacity:0;}}
+
+  /* ---- presence nudge (geofenced "you're here") ---- */
+  #nudge{position:absolute;left:12px;right:12px;bottom:calc(var(--safe-bot) + 14px);z-index:55;
+    background:var(--sheet);border-radius:18px;padding:14px 16px;box-shadow:0 8px 34px rgba(0,0,0,.55);
+    border:1px solid var(--line);transform:translateY(160%);transition:transform .45s cubic-bezier(.16,1,.3,1);}
+  #nudge.show{transform:translateY(0);}
+  .n-top{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:600;}
+  .n-top .pin{color:var(--blue);}
+  .n-top .x{margin-left:auto;color:var(--muted);font-size:20px;cursor:pointer;line-height:1;padding:2px 6px;}
+  .n-sub{font-size:12.5px;color:var(--muted);margin:3px 0 12px;}
+  .n-row{display:flex;gap:8px;}
+  .n-btn{flex:1;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:13px;
+    padding:11px 4px;font-size:12px;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:5px;}
+  .n-btn .em{font-size:20px;}
+  .n-btn:active{transform:scale(.94);}
+  .n-cam{flex:0 0 auto;border:0;background:var(--blue);color:#1a1a1a;border-radius:13px;padding:0 16px;
+    font-size:20px;cursor:pointer;display:grid;place-items:center;}
+  .n-cam:active{transform:scale(.94);}
+
+  #fab{position:absolute;right:16px;bottom:calc(var(--safe-bot) + 16px);z-index:45;
+    background:var(--sheet);border:1px solid var(--line);color:var(--text);border-radius:24px;
+    padding:11px 16px;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.45);
+    display:flex;align-items:center;gap:7px;}
+  #fab:active{transform:scale(.95);}
+
+  /* ---- ephemeral photo strip ---- */
+  .photos-head{display:flex;align-items:center;justify-content:space-between;margin:18px 0 9px;}
+  .photos-head .t{font-size:14px;font-weight:600;}
+  .photos-head .clk{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;}
+  .strip{display:flex;gap:9px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;}
+  .strip::-webkit-scrollbar{display:none;}
+  .ph{flex:0 0 auto;width:92px;height:120px;border-radius:13px;position:relative;overflow:hidden;
+    background:#0e0f12;cursor:pointer;}
+  .ph .scene{position:absolute;inset:0;}
+  .ph .meta{position:absolute;left:0;right:0;bottom:0;padding:6px 7px;
+    background:linear-gradient(0deg,rgba(0,0,0,.8),transparent);font-size:9.5px;font-weight:600;color:#fff;}
+  .ph .exp{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.55);border-radius:99px;
+    padding:2px 6px;font-size:9px;font-weight:600;color:#fff;display:flex;align-items:center;gap:3px;}
+  .ph.add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+    border:1.5px dashed var(--line);background:transparent;color:var(--muted);font-size:11px;font-weight:600;}
+  .ph.add .ic{font-size:22px;}
+  .ph.empty-note{width:auto;flex:1;border:1px dashed var(--line);background:transparent;color:var(--muted);
+    font-size:12px;font-weight:500;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 12px;height:120px;}
+
+  /* ---- capture overlay ---- */
+  #capture{position:absolute;inset:0;z-index:80;background:#0a0b0d;display:none;flex-direction:column;}
+  #capture.show{display:flex;}
+  .cap-view{flex:1;position:relative;margin:calc(var(--safe-top) + 16px) 16px 0;border-radius:22px;overflow:hidden;}
+  .cap-view .corner{position:absolute;width:26px;height:26px;border:3px solid #fff;opacity:.9;}
+  .cap-view .c1{top:14px;left:14px;border-right:0;border-bottom:0;border-radius:8px 0 0 0;}
+  .cap-view .c2{top:14px;right:14px;border-left:0;border-bottom:0;border-radius:0 8px 0 0;}
+  .cap-view .c3{bottom:14px;left:14px;border-right:0;border-top:0;border-radius:0 0 0 8px;}
+  .cap-view .c4{bottom:14px;right:14px;border-left:0;border-top:0;border-radius:0 0 8px 0;}
+  .cap-hint{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;
+    color:#fff;font-size:14px;font-weight:600;text-shadow:0 1px 6px rgba(0,0,0,.8);}
+  .cap-name{position:absolute;left:16px;top:16px;color:#fff;font-size:13px;font-weight:700;
+    background:rgba(0,0,0,.5);padding:5px 10px;border-radius:99px;}
+  .cap-bar{padding:22px;display:flex;flex-direction:column;align-items:center;gap:14px;}
+  .cap-note{color:var(--muted);font-size:12px;}
+  .shutter{width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:rgba(255,255,255,.15);
+    cursor:pointer;position:relative;}
+  .shutter::after{content:"";position:absolute;inset:6px;border-radius:50%;background:#fff;transition:transform .15s;}
+  .shutter:active::after{transform:scale(.85);}
+  .shutter.go::after{background:var(--pink);}
+  .cap-cancel{position:absolute;right:18px;top:calc(var(--safe-top) + 22px);color:#fff;font-size:24px;cursor:pointer;z-index:2;}
+  @keyframes toastIn{from{transform:translateY(-12px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+  @keyframes toastOut{to{transform:translateY(-12px);opacity:0;}}
+  @keyframes rise{from{transform:translateY(10px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+  @keyframes pop{0%{transform:scale(.5);}60%{transform:scale(1.16);}100%{transform:scale(1);}}
+  .mk.cast-pop .dot{animation:pop .5s cubic-bezier(.2,.9,.2,1);}
+  @media (prefers-reduced-motion: reduce){*{animation-duration:.001ms !important;animation-iteration-count:1 !important;}}
+</style>
+</head>
+<body>
+  <div id="map"></div>
+  <canvas id="heat"></canvas>
+  <div id="maperr">Map library couldn't load — check your connection. The heat layer and reports still work.</div>
+
+  <div id="top">
+    <div class="search">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="#9aa0a6" stroke-width="2"/><line x1="16.5" y1="16.5" x2="21" y2="21" stroke="#9aa0a6" stroke-width="2" stroke-linecap="round"/></svg>
+      <div class="q">Bars near you <span class="sub">· tonight, 10:47</span></div>
+      <div class="avatar">J</div>
+    </div>
+    <div class="chips">
+      <button class="chip" data-f="hot">🔥 Going off</button>
+      <button class="chip" data-f="walk">Walkable</button>
+      <button class="chip" data-f="open">Open now</button>
+      <button class="chip" data-f="quiet">Avoid the dead</button>
+    </div>
+  </div>
+
+  <div id="toast-rail"></div>
+
+  <div id="scrim"></div>
+  <div id="sheet">
+    <div class="grab"></div>
+    <div class="s-dist" id="s-dist">6 min walk</div>
+    <div class="s-name" id="s-name">—</div>
+    <div class="verdict">
+      <div class="face" id="s-face">😐</div>
+      <div>
+        <div class="v-head" id="s-head">—</div>
+        <div class="v-read" id="s-read">—</div>
+        <span class="conf-pill" id="s-conf">—</span>
+      </div>
+    </div>
+    <div class="photos-head">
+      <span class="t">Vibe right now</span>
+      <span class="clk">⏳ photos vanish in 1h</span>
+    </div>
+    <div class="strip" id="strip"></div>
+    <div id="corro">
+      <div class="corro-q" id="c-q">Still like this?</div>
+      <div class="corro-row">
+        <button class="cbtn yes" id="c-yes">✓ Still going</button>
+        <button class="cbtn no" id="c-no">It changed</button>
+      </div>
+    </div>
+    <div id="report-wrap" class="hidden">
+      <div class="ask">What's the vibe?</div>
+      <div class="report">
+        <button class="rbtn dead" data-t="dead"><span class="em">💀</span>Dead</button>
+        <button class="rbtn mid"  data-t="mid"><span class="em">😐</span>Mid</button>
+        <button class="rbtn hot"  data-t="hot"><span class="em">🔥</span>Going off</button>
+      </div>
+    </div>
+    <div id="after">
+      <div class="summon">
+        <span class="s-em" id="a-em">📣</span>
+        <span class="s-txt" id="a-txt">—</span>
+        <button class="send" id="a-send">Send</button>
+      </div>
+      <div class="cred" id="a-cred">—</div>
+    </div>
+  </div>
+
+  <div id="nudge">
+    <div class="n-top"><span class="pin">📍</span><span id="n-name">You're at —</span><span class="x" id="n-x">×</span></div>
+    <div class="n-sub" id="n-sub">What’s the vibe? Drop a read for the next crew.</div>
+    <div class="n-row">
+      <button class="n-btn" data-t="dead"><span class="em">💀</span>Dead</button>
+      <button class="n-btn" data-t="mid"><span class="em">😐</span>Mid</button>
+      <button class="n-btn" data-t="hot"><span class="em">🔥</span>Going off</button>
+      <button class="n-cam" id="n-cam">📸</button>
+    </div>
+  </div>
+
+  <button id="fab">📍 I'm here</button>
+
+  <div id="capture">
+    <span class="cap-cancel" id="cap-cancel">×</span>
+    <div class="cap-view" id="cap-view">
+      <span class="cap-name" id="cap-name">Neon Coyote</span>
+      <span class="corner c1"></span><span class="corner c2"></span><span class="corner c3"></span><span class="corner c4"></span>
+      <div class="cap-hint" id="cap-hint">Tap the shutter to capture the vibe</div>
+    </div>
+    <div class="cap-bar">
+      <div class="cap-note">Live only · no uploads · gone in 1 hour</div>
+      <div class="shutter" id="shutter"></div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cvs=document.getElementById('heat'),ctx=cvs.getContext('2d'),stage=document.body;
+
+  // ---------- MODEL (unchanged) ----------
+  const RV={dead:0.05,mid:0.5,hot:0.95}, HALF=30, GW_AGE=40, GOOGLE_W=Math.pow(0.5,GW_AGE/HALF);
+  const w=age=>Math.pow(0.5,age/HALF);
+  const bars=[
+    {name:"Neon Coyote",lng:-117.1450,lat:32.9185,walk:"6 min walk",near:true,prior:.70,reports:[{type:"hot",age:3},{type:"hot",age:8},{type:"hot",age:14}]},
+    {name:"The Holding Pattern",lng:-117.1390,lat:32.9125,walk:"4 min walk",near:true,prior:.35,reports:[{type:"dead",age:14},{type:"dead",age:26}]},
+    {name:"Saddle Up",lng:-117.1500,lat:32.9205,walk:"9 min drive",near:false,prior:.55,reports:[{type:"mid",age:8},{type:"hot",age:20}]},
+    {name:"Last Call",lng:-117.1525,lat:32.9105,walk:"7 min walk",near:true,prior:.50,reports:[{type:"dead",age:35}]},
+    {name:"Mainstay",lng:-117.1420,lat:32.9235,walk:"12 min drive",near:false,prior:.45,reports:[{type:"mid",age:11}]},
+    {name:"The Dive",lng:-117.1350,lat:32.9155,walk:"3 min walk",near:true,prior:.60,reports:[{type:"hot",age:5},{type:"mid",age:18}]},
+  ];
+  // ephemeral vibe photos: {age(min)}, life = 60m
+  bars[0].photos=[{age:2},{age:6},{age:57}];   // Neon Coyote (one near-expiry to watch vanish)
+  bars[1].photos=[];                            // Holding Pattern (dead)
+  bars[2].photos=[{age:14}];                    // Saddle Up
+  bars[3].photos=[];                            // Last Call (dead)
+  bars[4].photos=[];                            // Mainstay
+  bars[5].photos=[{age:4},{age:9}];             // The Dive
+  const PHOTO_LIFE=60;
+  function evaluate(b){let num=b.prior*GOOGLE_W,den=GOOGLE_W,humanW=0,fresh=Infinity,n=0;
+    for(const r of b.reports){const ww=w(r.age);num+=RV[r.type]*ww;den+=ww;humanW+=ww;
+      if(r.age<90){n++;fresh=Math.min(fresh,r.age);}}
+    const heat=num/den;let tier=humanW<0.5?"based on usual crowd":humanW<1.5?"a recent read":"several fresh reads";
+    return{heat,humanW,tier,n,fresh:isFinite(fresh)?Math.round(fresh):null};}
+
+  const stops=[[0,[95,114,144]],[.35,[255,178,56]],[.70,[255,94,58]],[1,[255,45,120]]];
+  function heatColor(h){h=Math.max(0,Math.min(1,h));
+    for(let i=1;i<stops.length;i++){if(h<=stops[i][0]){const[a0,c0]=stops[i-1],[a1,c1]=stops[i];
+      const t=(h-a0)/(a1-a0);return c0.map((v,k)=>Math.round(v+(c1[k]-v)*t));}}return stops[3][1];}
+  const rgb=c=>`rgb(${c[0]},${c[1]},${c[2]})`;
+  function verdict(h){
+    if(h<0.15)return{face:"💀",head:"Graveyard",line:"Don't waste the trip"};
+    if(h<0.33)return{face:"🪫",head:"Barely breathing",line:"Maybe later"};
+    if(h<0.55)return{face:"😐",head:"Some life",line:"Your call"};
+    if(h<0.74)return{face:"👀",head:"Filling up",line:"Worth a look"};
+    if(h<0.9) return{face:"🔥",head:"Going off",line:"Get over there"};
+    return{face:"🔥",head:"Packed — go now",line:"This is the one"};}
+  function readLine(ev){if(ev.n===0)return `No recent reads · <b>usual crowd</b> for now`;
+    const extra=ev.heat>=0.6?` · <b>${1+Math.floor(ev.heat*5)}</b> just rolled in`:'';
+    return `<b>${ev.n}</b> read${ev.n>1?'s':''} · freshest <b>${ev.fresh} min</b> ago${extra}`;}
+  function corroQ(h){return h>=0.74?"Still going off?":h>=0.55?"Still busy?":h>=0.33?"Still some life?":"Still dead in there?";}
+  const nearestType=h=>h<0.33?'dead':h<0.66?'mid':'hot';
+
+  // ---------- real map (MapLibre + Carto dark tiles) ----------
+  let W,H,dpr,map=null,mapReady=false;
+  function sizeHeat(){dpr=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;
+    cvs.width=W*dpr;cvs.height=H*dpr;cvs.style.width=W+'px';cvs.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0);}
+  function initMap(){
+    if(typeof maplibregl==='undefined'){document.getElementById('maperr').style.display='grid';return;}
+    map=new maplibregl.Map({
+      container:'map',
+      center:[-117.1438,32.9170], zoom:14.4, attributionControl:{compact:true},
+      style:{version:8,
+        sources:{carto:{type:'raster',tileSize:256,
+          tiles:['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+                 'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+                 'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+                 'https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'],
+          attribution:'© OpenStreetMap © CARTO'}},
+        layers:[{id:'carto',type:'raster',source:'carto'}]}
+    });
+    map.on('load',()=>{mapReady=true;dotEls.forEach(e=>e.style.display='flex');});
+  }
+  // heat blooms + dot positions, projected from the live map each frame
+  let breathT=performance.now();
+  function frame(now){
+    ctx.clearRect(0,0,W,H);
+    if(mapReady&&map){
+      const zf=Math.max(.5,Math.min(3.2,Math.pow(2,map.getZoom()-14.4)));
+      const breath=reduce?1:1+Math.sin((now-breathT)/1400)*0.05;
+      ctx.globalCompositeOperation='lighter';
+      bars.forEach((b,i)=>{const p=map.project([b.lng,b.lat]);b._px=p.x;b._py=p.y;
+        const h=b._h||evaluate(b).heat;b._h=h;const c=heatColor(h);
+        const R=(40+h*120)*zf*breath,a=0.07+h*0.5;
+        const g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,R);
+        g.addColorStop(0,`rgba(${c[0]},${c[1]},${c[2]},${a})`);g.addColorStop(1,`rgba(${c[0]},${c[1]},${c[2]},0)`);
+        ctx.fillStyle=g;ctx.beginPath();ctx.arc(p.x,p.y,R,0,7);ctx.fill();});
+      ctx.globalCompositeOperation='source-over';
+      dotEls.forEach((el,i)=>{el.style.left=bars[i]._px+'px';el.style.top=bars[i]._py+'px';});
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- markers (DOM dots, positioned from the map projection) ----------
+  let dotEls=[],filter=null;
+  function placeDots(){dotEls.forEach(e=>e.remove());dotEls=[];
+    bars.forEach((b,i)=>{const el=document.createElement('button');el.className='mk';
+      el.style.display='none';el.setAttribute('aria-label',b.name);
+      el.innerHTML=`<div class="dot-wrap"><span class="ring"></span><span class="ring r2"></span><span class="dot"></span></div>
+        <span class="lab">${b.name}</span><span class="sub"></span>`;
+      el.addEventListener('click',(e)=>{e.stopPropagation();openSheet(i);});stage.appendChild(el);dotEls.push(el);renderDot(i);});}
+  function renderDot(i){const b=bars[i],el=dotEls[i],ev=evaluate(b);b._h=ev.heat;
+    const c=heatColor(ev.heat),col=rgb(c),sz=12+ev.heat*26,dot=el.querySelector('.dot');
+    dot.style.width=sz+'px';dot.style.height=sz+'px';dot.style.background=col;
+    dot.style.boxShadow=`0 0 ${6+ev.heat*30}px ${ev.heat*5}px ${col}`;el.style.color=col;
+    const v=verdict(ev.heat);const sub=el.querySelector('.sub');
+    sub.textContent=`${v.face} ${v.head.toLowerCase().replace(' — go now','')}`;sub.style.color=col;
+    el.classList.toggle('hot',ev.heat>=0.72);
+    applyFilter(el,b,ev);}
+  function applyFilter(el,b,ev){let show=true;
+    if(filter==='hot')show=ev.heat>=0.6; else if(filter==='walk')show=b.walk.includes('walk');
+    else if(filter==='quiet')show=ev.heat>=0.33; else if(filter==='open')show=true;
+    el.classList.toggle('dim',!show);}
+  function refreshFilters(){bars.forEach((b,i)=>applyFilter(dotEls[i],b,evaluate(b)));}
+
+  document.querySelectorAll('.chip').forEach(ch=>{ch.addEventListener('click',()=>{
+    const f=ch.dataset.f;const on=ch.classList.contains('active');
+    document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
+    filter = on?null:f; if(!on)ch.classList.add('active'); refreshFilters();});});
+
+  // ---------- sheet ----------
+  const scrim=document.getElementById('scrim'),sheet=document.getElementById('sheet');
+  let cur=-1,scouted=0;
+  function fillSheet(){const b=bars[cur],ev=evaluate(b),v=verdict(ev.heat);
+    document.getElementById('s-face').textContent=v.face;
+    document.getElementById('s-head').textContent=v.head;
+    document.getElementById('s-read').innerHTML=readLine(ev);
+    document.getElementById('s-conf').textContent=ev.tier;
+    renderStrip();}
+
+  // a stylized "dim bar photo" — bokeh lights tinted by the room's heat
+  function scene(seed,heat){const c=heatColor(heat);const n=4+(seed%3);let g='';
+    for(let i=0;i<n;i++){const x=(seed*37+i*53)%100,y=(seed*61+i*29)%100,r=8+((seed+i*7)%16);
+      const tint=i%2? c : [255,210,150];
+      g+=`radial-gradient(circle at ${x}% ${y}%, rgba(${tint[0]},${tint[1]},${tint[2]},.55) 0, transparent ${r}px),`;}
+    return `<div class="scene" style="background:${g}radial-gradient(circle at 50% 120%, rgba(${c[0]},${c[1]},${c[2]},.4), #0b0c0f 70%);filter:blur(1px) saturate(1.2)"></div>`;}
+
+  function renderStrip(){const b=bars[cur],ev=evaluate(b),strip=document.getElementById('strip');
+    const live=b.photos.filter(p=>p.age<PHOTO_LIFE).sort((a,b2)=>a.age-b2.age);
+    let html='';
+    live.forEach((p,i)=>{const left=Math.max(1,PHOTO_LIFE-p.age);
+      html+=`<div class="ph">${scene(i+b.name.length, ev.heat)}
+        <span class="exp">⏳ ${left}m</span>
+        <span class="meta">${p.by?'you · ':''}${p.age<1?'just now':p.age+'m ago'}</span></div>`;});
+    html+=`<button class="ph add" id="add-photo"><span class="ic">📸</span>Add yours</button>`;
+    if(live.length===0) html=`<div class="ph empty-note">No live photos — be the first to show the vibe</div>`+html;
+    strip.innerHTML=html;
+    const add=document.getElementById('add-photo');if(add)add.addEventListener('click',()=>openCapture(cur));}
+  function openSheet(i){cur=i;const b=bars[i],ev=evaluate(b);
+    document.getElementById('s-dist').textContent=b.walk;
+    document.getElementById('s-name').textContent=b.name;fillSheet();
+    if(ev.n===0){document.getElementById('corro').classList.add('hidden');
+      document.getElementById('report-wrap').classList.remove('hidden');}
+    else{document.getElementById('c-q').textContent=corroQ(ev.heat);
+      document.getElementById('corro').classList.remove('hidden');
+      document.getElementById('report-wrap').classList.add('hidden');}
+    document.getElementById('after').classList.remove('show');
+    scrim.classList.add('show');sheet.classList.add('show');buzz(8);}
+  function closeSheet(){scrim.classList.remove('show');sheet.classList.remove('show');cur=-1;}
+  scrim.addEventListener('click',closeSheet);
+
+  // ---------- corroboration ----------
+  document.getElementById('c-no').addEventListener('click',()=>{
+    document.getElementById('corro').classList.add('hidden');
+    document.getElementById('report-wrap').classList.remove('hidden');});
+  document.getElementById('c-yes').addEventListener('click',()=>{if(cur<0)return;const b=bars[cur];
+    const type=nearestType(evaluate(b).heat);b.reports.unshift({type,age:0,corro:true});
+    renderDot(cur);fillSheet();scouted++;
+    document.getElementById('c-q').textContent=corroQ(evaluate(b).heat);
+    const el=dotEls[cur];el.classList.remove('cast-pop');void el.offsetWidth;el.classList.add('cast-pop');
+    buzz(10);showHook(type,b.name);});
+
+  // ---------- cast + hook ----------
+  document.querySelectorAll('.rbtn').forEach(btn=>{btn.addEventListener('click',()=>{if(cur<0)return;
+    const b=bars[cur],type=btn.dataset.t;b.reports.unshift({type,age:0});
+    renderDot(cur);fillSheet();scouted++;
+    const el=dotEls[cur];el.classList.remove('cast-pop');void el.offsetWidth;el.classList.add('cast-pop');
+    buzz(type==='hot'?[10,40,18]:14);showHook(type,b.name);});});
+
+  function showHook(type,name){const after=document.getElementById('after'),em=document.getElementById('a-em'),
+    txt=document.getElementById('a-txt'),send=document.getElementById('a-send'),cred=document.getElementById('a-cred');let share='';
+    if(type==='hot'){em.textContent='📣';txt.innerHTML=`<b>${name}</b> is going off<small>call your crew before it peaks</small>`;
+      send.textContent='Call crew';share=`🔥 ${name} is going OFF right now — get over here`;}
+    else if(type==='mid'){em.textContent='✓';txt.innerHTML=`Logged — the next crew will know<small>your read's live on the map</small>`;
+      send.textContent='Share';share=`${name} is alright rn — your call`;}
+    else{em.textContent='🫡';txt.innerHTML=`Saved the homies a dead trip<small>warn the crew before they drive out</small>`;
+      send.textContent='Warn crew';share=`💀 don't bother with ${name}, it's a graveyard — meet elsewhere`;}
+    cred.innerHTML=`<b>${scouted}</b> scouted tonight · you've saved the squad <b>${11+scouted}</b> wasted trips`;
+    send.onclick=()=>{if(navigator.share){navigator.share({text:share}).catch(()=>{});}
+      else if(navigator.clipboard){navigator.clipboard.writeText(share).then(()=>toast('📋 Copied — paste in the group chat'));}
+      else toast('📋 '+share);buzz(10);};
+    after.classList.add('show');}
+  function buzz(p){if(navigator.vibrate)try{navigator.vibrate(p);}catch(e){}}
+
+  // ---------- presence nudge (geofenced "you're here") ----------
+  const nudge=document.getElementById('nudge');let hereIdx=-1;
+  function showNudge(i){hereIdx=i;const b=bars[i];
+    document.getElementById('n-name').textContent=`You're at ${b.name}`;
+    document.getElementById('n-sub').textContent='What’s the vibe? Drop a read for the next crew.';
+    nudge.querySelector('.n-row').style.display='flex';
+    nudge.classList.add('show');buzz(12);}
+  function hideNudge(){nudge.classList.remove('show');hereIdx=-1;}
+  document.getElementById('n-x').addEventListener('click',hideNudge);
+  nudge.querySelectorAll('.n-btn').forEach(btn=>btn.addEventListener('click',()=>{
+    if(hereIdx<0)return;const b=bars[hereIdx],type=btn.dataset.t;
+    b.reports.unshift({type,age:0});renderDot(hereIdx);scouted++;
+    document.getElementById('n-name').textContent='✓ Thanks — the next crew will know';
+    document.getElementById('n-sub').textContent='Your read is live on the map.';
+    nudge.querySelector('.n-row').style.display='none';
+    buzz(type==='hot'?[10,40,18]:14);setTimeout(hideNudge,1400);}));
+  document.getElementById('n-cam').addEventListener('click',()=>{if(hereIdx>=0){const i=hereIdx;hideNudge();openCapture(i);}});
+  document.getElementById('fab').addEventListener('click',()=>{
+    const near=bars.map((b,i)=>({i,b})).filter(o=>o.b.walk.includes('walk'));
+    showNudge(near[Math.floor(Math.random()*near.length)].i);});
+
+  // ---------- capture flow (mock — real build uses live camera) ----------
+  const cap=document.getElementById('capture');let capIdx=-1,capturing=false;
+  function openCapture(i){capIdx=i;const b=bars[i];
+    document.getElementById('cap-name').textContent=b.name;
+    document.getElementById('cap-view').style.background=
+      `radial-gradient(circle at 30% 40%, rgba(255,94,58,.4),transparent 40%),radial-gradient(circle at 70% 65%, rgba(255,45,120,.35),transparent 45%),#0b0c0f`;
+    document.getElementById('cap-hint').style.display='';
+    cap.classList.add('show');}
+  function closeCapture(){cap.classList.remove('show');capIdx=-1;}
+  document.getElementById('cap-cancel').addEventListener('click',closeCapture);
+  document.getElementById('shutter').addEventListener('click',()=>{
+    if(capturing||capIdx<0)return;capturing=true;const sh=document.getElementById('shutter');
+    sh.classList.add('go');document.getElementById('cap-hint').textContent='Capturing the vibe…';buzz(20);
+    setTimeout(()=>{const b=bars[capIdx];
+      b.photos.unshift({age:0,by:'you'});                 // ephemeral photo
+      b.reports.unshift({type:nearestType(evaluate(b).heat),age:0,photo:true}); // photo-backed read, weights fresh
+      renderDot(capIdx);scouted++;sh.classList.remove('go');capturing=false;
+      const i=capIdx;closeCapture();toast('📸 Posted — live for 1 hour');
+      if(cur===i){fillSheet();showHook('hot',b.name);scrim.classList.add('show');sheet.classList.add('show');}
+      else{cur=i;openSheet(i);showHook('hot',b.name);}
+      document.getElementById('cap-hint').textContent='Tap the shutter to capture the vibe';
+    },1200);});
+
+  const rail=document.getElementById('toast-rail');
+  function toast(msg){const t=document.createElement('div');t.className='toast';t.innerHTML=msg;
+    rail.appendChild(t);setTimeout(()=>t.remove(),4000);}
+
+  function tick(){for(const b of bars){for(const r of b.reports)r.age+=1;b.reports=b.reports.filter(r=>r.age<120);
+      for(const p of b.photos)p.age+=1;b.photos=b.photos.filter(p=>p.age<PHOTO_LIFE);}
+    const i=Math.floor(Math.random()*bars.length),b=bars[i],before=b._h||evaluate(b).heat;const roll=Math.random();
+    const type=before>0.7?(roll<0.7?'hot':'mid'):before<0.3?(roll<0.7?'dead':'mid'):(roll<0.45?'mid':roll<0.75?'hot':'dead');
+    if(Math.random()<0.7)b.reports.unshift({type,age:0});
+    bars.forEach((_,k)=>renderDot(k));const after=evaluate(b).heat;
+    if(cur>=0)fillSheet();
+    if(after-before>0.25&&after>0.7)toast(`🔥 <span style="color:${rgb(heatColor(after))}">${b.name}</span> just went off`);
+    else if(before-after>0.28&&after<0.28)toast(`💀 ${b.name} is dying out`);}
+
+  addEventListener('resize',()=>{sizeHeat();if(map)map.resize();});
+  sizeHeat();placeDots();initMap();
+  requestAnimationFrame(frame);
+  setInterval(tick,3200);
+  setTimeout(()=>toast('👀 6 spots live near you'),700);
+  setTimeout(()=>{ if(cur<0) showNudge(5); },5200);   // demo the presence nudge (you walk into The Dive)
+})();
+</script>
+</body>
+</html>
