@@ -189,6 +189,47 @@
   @keyframes pop{0%{transform:scale(.5);}60%{transform:scale(1.16);}100%{transform:scale(1);}}
   .mk.cast-pop .dot{animation:pop .5s cubic-bezier(.2,.9,.2,1);}
   @media (prefers-reduced-motion: reduce){*{animation-duration:.001ms !important;animation-iteration-count:1 !important;}}
+  /* ---- hybrid view toggle + list ---- */
+  #viewtoggle{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--safe-bot) + 16px);z-index:46;
+    background:var(--sheet);border:1px solid var(--line);color:var(--text);border-radius:24px;padding:11px 18px;
+    font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.5);display:flex;align-items:center;gap:8px;}
+  #viewtoggle:active{transform:translateX(-50%) scale(.95);}
+  #listview{position:absolute;left:0;right:0;top:0;bottom:0;z-index:25;background:var(--bg);overflow-y:auto;
+    display:none;padding:calc(var(--safe-top) + 134px) 14px calc(var(--safe-bot) + 86px);}
+  #listview.show{display:block;}
+  .hotstrip{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;margin-bottom:18px;}
+  .hotstrip::-webkit-scrollbar{display:none;}
+  .hotcard{flex:0 0 auto;width:138px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;cursor:pointer;}
+  .hotcard .hn{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .hotcard .hv{font-size:11px;margin-top:3px;}
+  .hotcard .hs{font-size:24px;font-weight:800;margin-top:6px;line-height:1;}
+  .listhead{font-size:11px;letter-spacing:.05em;color:var(--muted);text-transform:uppercase;margin:2px 2px 10px;font-weight:600;}
+  .card{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:16px;
+    padding:14px 15px;margin-bottom:10px;cursor:pointer;}
+  .card.dimx{opacity:.4;}
+  .card.friend{border-color:var(--pink);}
+  .card-main{flex:1;min-width:0;}
+  .card-name{font-size:16px;font-weight:700;display:flex;align-items:center;gap:7px;}
+  .card-sub{font-size:12.5px;color:var(--muted);margin-top:3px;}
+  .card-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px;}
+  .tagpill{font-size:10.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:99px;padding:2px 8px;color:var(--text);}
+  .card-score{font-size:27px;font-weight:800;line-height:1;flex:0 0 auto;min-width:38px;text-align:right;}
+  .qbtn{flex:0 0 auto;border:1px solid var(--line);background:var(--surface-2);color:var(--text);border-radius:12px;
+    width:44px;height:44px;font-size:18px;cursor:pointer;}
+  .qbtn:active{transform:scale(.9);}
+  .scorebadge{display:inline-block;font-size:12px;font-weight:800;padding:2px 9px;border-radius:8px;margin-left:8px;vertical-align:middle;}
+
+  /* ---- optional add-detail / tags ---- */
+  #adddetail{margin-top:16px;}
+  .add-toggle{text-align:center;font-size:13px;color:var(--blue);font-weight:600;cursor:pointer;padding:8px;}
+  .detail-body{display:none;margin-top:6px;}
+  .detail-body.show{display:block;}
+  .tagrow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:12px;}
+  .tagopt{font-size:12.5px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:8px 13px;color:var(--text);cursor:pointer;}
+  .tagopt.on{background:var(--blue-tonal);border-color:var(--blue);color:var(--blue);}
+  .cmt{width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;color:var(--text);
+    padding:11px 13px;font-size:14px;font-family:inherit;}
+  .cmt::placeholder{color:var(--muted);}
 </style>
 </head>
 <body>
@@ -220,7 +261,7 @@
     <div class="verdict">
       <div class="face" id="s-face">😐</div>
       <div>
-        <div class="v-head" id="s-head">—</div>
+        <div class="v-head"><span id="s-head">—</span><span class="scorebadge" id="s-score"></span></div>
         <div class="v-read" id="s-read">—</div>
         <span class="conf-pill" id="s-conf">—</span>
       </div>
@@ -245,6 +286,13 @@
         <button class="rbtn hot"  data-t="hot"><span class="em">🔥</span>Going off</button>
       </div>
     </div>
+    <div id="adddetail">
+      <div class="add-toggle" id="add-toggle">＋ Add detail (optional)</div>
+      <div class="detail-body" id="detail-body">
+        <div class="tagrow" id="tagrow"></div>
+        <input class="cmt" id="cmt" maxlength="80" placeholder="Add a quick note (optional)…" />
+      </div>
+    </div>
     <div id="after">
       <div class="summon">
         <span class="s-em" id="a-em">📣</span>
@@ -267,6 +315,8 @@
   </div>
 
   <button id="fab">📍 I'm here</button>
+  <button id="viewtoggle">☰ List</button>
+  <div id="listview"></div>
 
   <div id="capture">
     <span class="cap-cancel" id="cap-cancel">×</span>
@@ -305,6 +355,9 @@
   bars[4].photos=[];                            // Mainstay
   bars[5].photos=[{age:4},{age:9}];             // The Dive
   const PHOTO_LIFE=60;
+  const TAGS=["Live music","No line","Packed floor","Chill","Good crowd","Dead floor","Long wait","Cheap drinks"];
+  bars.forEach(b=>{b.tags=b.tags||[];b.note=b.note||'';});
+  const worthScore=b=>Math.round(evaluate(b).heat*100);
   function evaluate(b){let num=b.prior*GOOGLE_W,den=GOOGLE_W,humanW=0,fresh=Infinity,n=0;
     for(const r of b.reports){const ww=w(r.age);num+=RV[r.type]*ww;den+=ww;humanW+=ww;
       if(r.age<90){n++;fresh=Math.min(fresh,r.age);}}
@@ -394,7 +447,8 @@
   document.querySelectorAll('.chip').forEach(ch=>{ch.addEventListener('click',()=>{
     const f=ch.dataset.f;const on=ch.classList.contains('active');
     document.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));
-    filter = on?null:f; if(!on)ch.classList.add('active'); refreshFilters();});});
+    filter = on?null:f; if(!on)ch.classList.add('active'); refreshFilters();
+    if(listEl&&listEl.classList.contains('show'))renderList();});});
 
   // ---------- sheet ----------
   const scrim=document.getElementById('scrim'),sheet=document.getElementById('sheet');
@@ -402,9 +456,12 @@
   function fillSheet(){const b=bars[cur],ev=evaluate(b),v=verdict(ev.heat);
     document.getElementById('s-face').textContent=v.face;
     document.getElementById('s-head').textContent=v.head;
+    const sc=document.getElementById('s-score'),ws=worthScore(b),c=heatColor(ev.heat);
+    sc.textContent=ws;sc.style.background=`rgba(${c[0]},${c[1]},${c[2]},.18)`;sc.style.color=rgb(c);
     document.getElementById('s-read').innerHTML=readLine(ev);
     document.getElementById('s-conf').textContent=ev.tier;
-    renderStrip();}
+    renderStrip();renderTags();
+    if(listEl&&listEl.classList.contains('show'))renderList();}
 
   // a stylized "dim bar photo" — bokeh lights tinted by the room's heat
   function scene(seed,heat){const c=heatColor(heat);const n=4+(seed%3);let g='';
@@ -424,6 +481,50 @@
     if(live.length===0) html=`<div class="ph empty-note">No live photos — be the first to show the vibe</div>`+html;
     strip.innerHTML=html;
     const add=document.getElementById('add-photo');if(add)add.addEventListener('click',()=>openCapture(cur));}
+
+  // ---------- optional tags + note ----------
+  function renderTags(){if(cur<0)return;const b=bars[cur],row=document.getElementById('tagrow');
+    row.innerHTML=TAGS.map(t=>`<button class="tagopt ${b.tags.includes(t)?'on':''}" data-t="${t}">${t}</button>`).join('');
+    row.querySelectorAll('.tagopt').forEach(el=>el.addEventListener('click',()=>{
+      const t=el.dataset.t,i=b.tags.indexOf(t);if(i>=0)b.tags.splice(i,1);else b.tags.push(t);
+      el.classList.toggle('on');if(listEl&&listEl.classList.contains('show'))renderList();}));
+    document.getElementById('cmt').value=b.note||'';}
+  document.getElementById('add-toggle').addEventListener('click',()=>{
+    document.getElementById('detail-body').classList.toggle('show');});
+  document.getElementById('cmt').addEventListener('input',e=>{if(cur>=0)bars[cur].note=e.target.value;});
+
+  // ---------- hybrid list view ----------
+  const listEl=document.getElementById('listview');let view='map';
+  function passesFilter(b){const ev=evaluate(b);
+    if(filter==='hot')return ev.heat>=0.6;if(filter==='walk')return b.walk.includes('walk');
+    if(filter==='quiet')return ev.heat>=0.33;return true;}
+  function renderList(){
+    const ranked=bars.map((b,i)=>({b,i,s:worthScore(b),ev:evaluate(b)})).sort((a,c)=>c.s-a.s);
+    const hot=ranked.slice(0,3);
+    let html=`<div class="hotstrip">`+hot.map(o=>{const c=heatColor(o.ev.heat);
+      return `<div class="hotcard" data-i="${o.i}"><div class="hn">${o.b.name}</div>
+        <div class="hv" style="color:${rgb(c)}">${verdict(o.ev.heat).head.toLowerCase().replace(' — go now','')}</div>
+        <div class="hs" style="color:${rgb(c)}">${o.s}</div></div>`;}).join('')+`</div>`;
+    html+=`<div class="listhead">Worth it right now</div>`;
+    ranked.forEach(o=>{const b=o.b,ev=o.ev,c=heatColor(ev.heat),v=verdict(ev.heat);
+      const stale=ev.n===0?'no recent reads':`freshest ${ev.fresh}m ago`;
+      const tags=b.tags.length?`<div class="card-tags">${b.tags.slice(0,3).map(t=>`<span class="tagpill">${t}</span>`).join('')}</div>`:'';
+      html+=`<div class="card ${passesFilter(b)?'':'dimx'}" data-i="${o.i}">
+        <div class="card-main"><div class="card-name">${b.name}</div>
+          <div class="card-sub">${b.walk} · ${v.face} ${v.head.toLowerCase().replace(' — go now','')} · ${stale}</div>${tags}</div>
+        <button class="qbtn" data-q="${o.i}" aria-label="confirm">✓</button>
+        <div class="card-score" style="color:${rgb(c)}">${o.s}</div></div>`;});
+    listEl.innerHTML=html;
+    listEl.querySelectorAll('.card,.hotcard').forEach(el=>el.addEventListener('click',e=>{
+      if(e.target.classList.contains('qbtn'))return;openSheet(+el.dataset.i);}));
+    listEl.querySelectorAll('.qbtn').forEach(el=>el.addEventListener('click',e=>{e.stopPropagation();
+      const i=+el.dataset.q,b=bars[i];b.reports.unshift({type:nearestType(evaluate(b).heat),age:0,corro:true});
+      renderDot(i);scouted++;buzz(10);toast(`✓ confirmed ${b.name}`);renderList();}));}
+  document.getElementById('viewtoggle').addEventListener('click',()=>{
+    view=view==='map'?'list':'map';const t=document.getElementById('viewtoggle');
+    if(view==='list'){renderList();listEl.classList.add('show');t.innerHTML='◑ Map';}
+    else{listEl.classList.remove('show');t.innerHTML='☰ List';}});
+
   function openSheet(i){cur=i;const b=bars[i],ev=evaluate(b);
     document.getElementById('s-dist').textContent=b.walk;
     document.getElementById('s-name').textContent=b.name;fillSheet();
@@ -433,6 +534,7 @@
       document.getElementById('corro').classList.remove('hidden');
       document.getElementById('report-wrap').classList.add('hidden');}
     document.getElementById('after').classList.remove('show');
+    document.getElementById('detail-body').classList.remove('show');
     scrim.classList.add('show');sheet.classList.add('show');buzz(8);}
   function closeSheet(){scrim.classList.remove('show');sheet.classList.remove('show');cur=-1;}
   scrim.addEventListener('click',closeSheet);
@@ -524,6 +626,7 @@
     const type=before>0.7?(roll<0.7?'hot':'mid'):before<0.3?(roll<0.7?'dead':'mid'):(roll<0.45?'mid':roll<0.75?'hot':'dead');
     if(Math.random()<0.7)b.reports.unshift({type,age:0});
     bars.forEach((_,k)=>renderDot(k));const after=evaluate(b).heat;
+    if(listEl&&listEl.classList.contains('show'))renderList();
     if(cur>=0)fillSheet();
     if(after-before>0.25&&after>0.7)toast(`🔥 <span style="color:${rgb(heatColor(after))}">${b.name}</span> just went off`);
     else if(before-after>0.28&&after<0.28)toast(`💀 ${b.name} is dying out`);}
